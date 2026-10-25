@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-10-17T20:15:04.006Z",
+  "updatedAt": "2026-10-25T12:01:58.655Z",
   "websites": [
     {
       "id": 1,
@@ -2316,6 +2316,20 @@
       ],
       "favorite": false,
       "order": 148
+    },
+    {
+      "id": 1792929716154,
+      "name": "VEED",
+      "url": "https://www.veed.io/tools/video-compressor/discord-video-compressor",
+      "description": "Video compressor for Discord",
+      "category": "Video Tools",
+      "tags": [
+        "compress",
+        "file size",
+        "discord"
+      ],
+      "favorite": false,
+      "order": 149
     }
   ],
   "categories": [
