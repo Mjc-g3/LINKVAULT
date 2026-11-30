@@ -819,6 +819,22 @@ button.tag-badge:hover {
   line-height: 1.45;
 }
 
+.auto-sort-result.is-loading {
+  animation: auto-sort-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes auto-sort-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auto-sort-result.is-loading {
+    animation: none;
+  }
+}
+
 .modal-actions {
   display: flex;
   justify-content: flex-end;

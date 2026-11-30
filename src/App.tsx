@@ -1,6 +1,7 @@
 import {
   Fragment,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type Dispatch,
@@ -32,6 +33,29 @@ import {
   type Category,
   type Website,
 } from './library'
+import {
+  buildLibraryIndex,
+  fetchSiteInfo,
+  nameFromTitle,
+  organizeWebsite,
+  type SiteInfo,
+} from './auto-organize'
+
+type LookupState = 'idle' | 'loading' | 'done' | 'failed'
+
+type AutoFields = {
+  name: boolean
+  description: boolean
+  category: boolean
+  tags: boolean
+}
+
+const NO_EDITED_FIELDS: AutoFields = {
+  name: false,
+  description: false,
+  category: false,
+  tags: false,
+}
 
 import {
   Folder,
@@ -80,117 +104,6 @@ const nameCollator = new Intl.Collator('nb', {
   sensitivity: 'base',
   numeric: true,
 })
-
-type ClassificationRule = {
-  keywords: string[]
-  categoryHints: string[]
-  tags: string[]
-  defaultCategory: string
-}
-
-const classificationRules: ClassificationRule[] = [
-  {
-    keywords: ['plex', 'netflix', 'hulu', 'disneyplus', 'primevideo', 'streaming', 'movie', 'movies', 'television', 'watch', 'video'],
-    categoryHints: ['streaming', 'movies', 'film', 'television', 'video', 'media', 'entertainment'],
-    tags: ['streaming', 'movies', 'television', 'media'],
-    defaultCategory: 'Entertainment',
-  },
-  {
-    keywords: ['spotify', 'soundcloud', 'bandcamp', 'music', 'audio', 'radio', 'podcast'],
-    categoryHints: ['music', 'audio', 'entertainment', 'media'],
-    tags: ['music', 'audio', 'streaming'],
-    defaultCategory: 'Music',
-  },
-  {
-    keywords: ['github', 'gitlab', 'stackoverflow', 'npmjs', 'developer', 'programming', 'coding', 'repository', 'api'],
-    categoryHints: ['development', 'developer', 'programming', 'coding', 'tools'],
-    tags: ['development', 'programming', 'code', 'tools'],
-    defaultCategory: 'Development',
-  },
-  {
-    keywords: ['figma', 'canva', 'behance', 'dribbble', 'photoshop', 'design', 'font', 'fonts', 'icon', 'icons', 'color'],
-    categoryHints: ['design', 'creative', 'graphics', 'resources'],
-    tags: ['design', 'creative', 'graphics', 'resources'],
-    defaultCategory: 'Design',
-  },
-  {
-    keywords: ['ifixit', 'repair', 'teardown', 'manual', 'service-manual', 'parts-catalog'],
-    categoryHints: ['repair', 'guides', 'reference', 'tools'],
-    tags: ['repair', 'guide', 'parts', 'reference'],
-    defaultCategory: 'Repair',
-  },
-  {
-    keywords: ['bmw', 'audi', 'mercedes', 'volkswagen', 'toyota', 'nissan', 'automotive', 'vehicle', 'car', 'cars', 'parts'],
-    categoryHints: ['automotive', 'cars', 'vehicles', 'parts'],
-    tags: ['automotive', 'cars', 'parts'],
-    defaultCategory: 'Automotive',
-  },
-  {
-    keywords: ['steam', 'playstation', 'xbox', 'nintendo', 'gaming', 'game', 'games', 'modding'],
-    categoryHints: ['gaming', 'games', 'entertainment'],
-    tags: ['gaming', 'games'],
-    defaultCategory: 'Gaming',
-  },
-  {
-    keywords: ['amazon', 'ebay', 'etsy', 'aliexpress', 'shopping', 'shop', 'store', 'marketplace', 'deals'],
-    categoryHints: ['shopping', 'stores', 'marketplace'],
-    tags: ['shopping', 'store', 'marketplace'],
-    defaultCategory: 'Shopping',
-  },
-  {
-    keywords: ['wikipedia', 'archive', 'dictionary', 'reference', 'encyclopedia', 'documentation', 'docs'],
-    categoryHints: ['reference', 'information', 'education', 'resources'],
-    tags: ['reference', 'information'],
-    defaultCategory: 'Reference',
-  },
-  {
-    keywords: ['book', 'books', 'ebook', 'ebooks', 'pdf', 'library', 'reading'],
-    categoryHints: ['books', 'reading', 'education', 'downloads'],
-    tags: ['books', 'reading', 'pdf'],
-    defaultCategory: 'Books',
-  },
-  {
-    keywords: ['chatgpt', 'openai', 'claude', 'gemini', 'artificial-intelligence', 'machine-learning'],
-    categoryHints: ['ai', 'artificial intelligence', 'tools'],
-    tags: ['ai', 'tools', 'productivity'],
-    defaultCategory: 'AI Tools',
-  },
-  {
-    keywords: ['google-drive', 'dropbox', 'onedrive', 'cloud', 'storage', 'file-sharing', 'upload'],
-    categoryHints: ['cloud', 'storage', 'files', 'tools'],
-    tags: ['cloud', 'storage', 'files'],
-    defaultCategory: 'Cloud Storage',
-  },
-  {
-    keywords: ['torrent', 'usenet', 'nzb', 'download', 'downloads', 'magnet'],
-    categoryHints: ['downloads', 'torrent', 'usenet', 'files'],
-    tags: ['downloads', 'files'],
-    defaultCategory: 'Downloads',
-  },
-  {
-    keywords: ['reddit', 'facebook', 'instagram', 'tiktok', 'twitter', 'social', 'community', 'forum'],
-    categoryHints: ['social', 'community', 'forums'],
-    tags: ['social', 'community'],
-    defaultCategory: 'Social',
-  },
-  {
-    keywords: ['news', 'newspaper', 'magazine', 'journal', 'weather'],
-    categoryHints: ['news', 'information'],
-    tags: ['news', 'information'],
-    defaultCategory: 'News',
-  },
-]
-
-const normalizeClassificationText = (value: string) =>
-  value
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim()
-
-const textContainsKeyword = (text: string, keyword: string) => {
-  const normalizedKeyword = normalizeClassificationText(keyword)
-  return ` ${text} `.includes(` ${normalizedKeyword} `)
-}
 
 
 type SortableWebsiteCardProps = {
@@ -834,6 +747,178 @@ const [
   const [category, setCategory] = useState('Tools')
   const [tags, setTags] = useState('')
   const [autoSort, setAutoSort] = useState(true)
+  // Page details fetched for the link being added.
+  const [siteInfo, setSiteInfo] = useState<SiteInfo | null>(null)
+  const [lookupState, setLookupState] = useState<LookupState>('idle')
+  // Fields the user typed in themselves; auto-fill leaves those alone.
+  const [editedFields, setEditedFields] = useState<AutoFields>(NO_EDITED_FIELDS)
+  const lookupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const lookupControllerRef = useRef<AbortController | null>(null)
+  const siteInfoCacheRef = useRef(new Map<string, SiteInfo | null>())
+
+  const isAutoAdding = editingId === null && autoSort
+  const libraryIndex = useMemo(() => buildLibraryIndex(websites), [websites])
+
+  const markEdited = (field: keyof AutoFields) =>
+    setEditedFields((current) =>
+      current[field] ? current : { ...current, [field]: true },
+    )
+
+  // While auto-sorting, untouched fields show the suggested values.
+  const shownName =
+    isAutoAdding && !editedFields.name ? (siteInfo?.name ?? name) : name
+  const shownDescription =
+    isAutoAdding && !editedFields.description
+      ? (siteInfo?.description ?? description)
+      : description
+
+  const automaticOrganization = useMemo(
+    () =>
+      isAutoAdding
+        ? organizeWebsite(
+            {
+              url,
+              name: shownName,
+              description: shownDescription,
+              info: siteInfo,
+            },
+            libraryIndex,
+            categories,
+          )
+        : null,
+    [isAutoAdding, url, shownName, shownDescription, siteInfo, libraryIndex, categories],
+  )
+
+  const shownCategory =
+    automaticOrganization && !editedFields.category
+      ? automaticOrganization.category
+      : category
+  const shownTags =
+    automaticOrganization && !editedFields.tags
+      ? automaticOrganization.tags.join(', ')
+      : tags
+
+  const lookupHostname = getWebsiteHostname(url)
+
+  // "https://www.Site.com/page/" and "site.com/page" are the same link.
+  const comparableUrl = (value: string) =>
+    value
+      .trim()
+      .toLowerCase()
+      .replace(/^https?:\/\//, '')
+      .replace(/^www\./, '')
+      .replace(/[/#?]+$/, '')
+  const duplicateSite =
+    editingId === null && lookupHostname
+      ? websites.find((site) => comparableUrl(site.url) === comparableUrl(url))
+      : undefined
+
+  const autoSortMessage = (() => {
+    if (!lookupHostname || !automaticOrganization) {
+      return 'Paste a link and the name, description, category and tags are filled in for you.'
+    }
+    if (lookupState === 'loading') return `Reading ${lookupHostname}…`
+
+    const parts: string[] = []
+    if (duplicateSite) {
+      parts.push(`Already saved as ${duplicateSite.name} in ${duplicateSite.category}.`)
+    }
+    if (lookupState === 'failed') {
+      parts.push("Couldn't read the page, so this is based on the link and your library.")
+    }
+
+    if (editedFields.category && category !== automaticOrganization.category) {
+      parts.push(`Saving in ${category}, your pick (suggested: ${automaticOrganization.category}).`)
+    } else if (automaticOrganization.category === 'Uncategorized') {
+      parts.push('No confident match: it goes to Uncategorized unless you pick a category below.')
+    } else {
+      const guess = automaticOrganization.confidence === 'low' ? ' (best guess)' : ''
+      const similar = automaticOrganization.similarSites.slice(0, 2)
+      const like = similar.length > 0 ? `, like ${similar.join(' and ')}` : ''
+      parts.push(
+        `Sorted into ${automaticOrganization.category}${guess}${like}. Change anything below if needed.`,
+      )
+    }
+
+    return parts.join(' ')
+  })()
+
+  const cancelLookup = () => {
+    if (lookupTimerRef.current) clearTimeout(lookupTimerRef.current)
+    lookupControllerRef.current?.abort()
+    lookupTimerRef.current = null
+    lookupControllerRef.current = null
+  }
+
+  useEffect(() => cancelLookup, [])
+
+  const lookUpSite = (value: string) => {
+    cancelLookup()
+
+    const key = value.trim()
+    const hostname = getWebsiteHostname(key)
+
+    if (!hostname || !hostname.includes('.')) {
+      setSiteInfo(null)
+      setLookupState('idle')
+      return
+    }
+
+    const cache = siteInfoCacheRef.current
+    if (cache.has(key)) {
+      const cached = cache.get(key) ?? null
+      setSiteInfo(cached)
+      setLookupState(cached ? 'done' : 'failed')
+      return
+    }
+
+    setSiteInfo(null)
+    setLookupState('loading')
+
+    // Wait until the user stops typing before fetching.
+    lookupTimerRef.current = setTimeout(async () => {
+      const controller = new AbortController()
+      lookupControllerRef.current = controller
+
+      const info = await fetchSiteInfo(key, controller.signal).catch(() => null)
+      if (controller.signal.aborted) return
+
+      cache.set(key, info)
+      setSiteInfo(info)
+      setLookupState(info ? 'done' : 'failed')
+    }, 600)
+  }
+
+  const handleUrlChange = (value: string) => {
+    setUrl(value)
+    if (!isAutoAdding) return
+
+    // A different link gets fresh category and tag suggestions; a name or
+    // description typed before pasting is kept.
+    if (getWebsiteHostname(value) !== getWebsiteHostname(url)) {
+      setEditedFields((current) => ({ ...current, category: false, tags: false }))
+    }
+    lookUpSite(value)
+  }
+
+  const handleAutoSortChange = (enabled: boolean) => {
+    setAutoSort(enabled)
+
+    if (enabled) {
+      setEditedFields(NO_EDITED_FIELDS)
+      lookUpSite(url)
+      return
+    }
+
+    // Keep the suggestions in the fields so they can be adjusted by hand.
+    cancelLookup()
+    setName(shownName)
+    setDescription(shownDescription)
+    setCategory(shownCategory)
+    setTags(shownTags)
+    setEditedFields({ name: true, description: true, category: true, tags: true })
+    setLookupState('idle')
+  }
 
   useEffect(() => {
   const handleOutsideClick = (event: MouseEvent) => {
@@ -935,14 +1020,16 @@ const usedTags = Array.from(
   ),
 ).sort()
 
+// Suggestions follow what the user types, not the auto-filled tags.
+const typedTags = automaticOrganization && !editedFields.tags ? '' : tags
 const currentTagInput =
-  tags.split(',').pop()?.trim().toLowerCase() ?? ''
+  typedTags.split(',').pop()?.trim().toLowerCase() ?? ''
 
 const tagSuggestions = usedTags
   .filter((tag) => {
     if (!currentTagInput) return false
 
-    const alreadySelected = tags
+    const alreadySelected = typedTags
       .split(',')
       .map((item) => item.trim().toLowerCase())
       .includes(tag.toLowerCase())
@@ -955,7 +1042,7 @@ const tagSuggestions = usedTags
   .slice(0, 6)
 
   const selectTagSuggestion = (suggestedTag: string) => {
-  const parts = tags.split(',')
+  const parts = shownTags.split(',')
 
   parts[parts.length - 1] = suggestedTag
 
@@ -966,6 +1053,7 @@ const tagSuggestions = usedTags
       .join(', ') + ', '
 
   setTags(newTags)
+  markEdited('tags')
 }
 
 const createCategory = () => {
@@ -1245,6 +1333,10 @@ const handleImportBackup = async (
     setTags('')
     setAutoSort(true)
     setEditingId(null)
+    cancelLookup()
+    setSiteInfo(null)
+    setLookupState('idle')
+    setEditedFields(NO_EDITED_FIELDS)
   }
 
   const openAddModal = () => {
@@ -1280,173 +1372,9 @@ const handleImportBackup = async (
     return `https://${trimmed}`
   }
 
-  const getAutomaticOrganization = (value: string) => {
-    const hostname = getWebsiteHostname(value)
-
-    if (!hostname) {
-      return {
-        category: 'Uncategorized',
-        tags: [] as string[],
-        matchedSites: 0,
-        method: 'fallback' as const,
-      }
-    }
-
-    const domainMatches = websites.filter(
-      (site) =>
-        site.id !== editingId &&
-        getWebsiteHostname(site.url) === hostname,
-    )
-
-    const classifiedDomainMatches = domainMatches.filter(
-      (site) =>
-        site.category !== 'Uncategorized' ||
-        site.tags.length > 0,
-    )
-
-    if (classifiedDomainMatches.length === 0) {
-      return {
-        ...getContentBasedOrganization(hostname),
-        matchedSites: 0,
-      }
-    }
-
-    const categoryCounts = new Map<string, number>()
-    const tagCounts = new Map<string, number>()
-
-    classifiedDomainMatches.forEach((site) => {
-      categoryCounts.set(
-        site.category,
-        (categoryCounts.get(site.category) ?? 0) + 1,
-      )
-
-      site.tags.forEach((tag) => {
-        tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1)
-      })
-    })
-
-    const inferredCategory = [...categoryCounts.entries()]
-      .sort((a, b) => b[1] - a[1])[0]?.[0] ?? 'Uncategorized'
-
-    const inferredTags = [...tagCounts.entries()]
-      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-      .slice(0, 6)
-      .map(([tag]) => tag)
-
-    return {
-      category: inferredCategory,
-      tags: inferredTags,
-      matchedSites: classifiedDomainMatches.length,
-      method: 'domain' as const,
-    }
-  }
-
-  const getContentBasedOrganization = (hostname: string) => {
-    const domainText = normalizeClassificationText(hostname)
-    const nameText = normalizeClassificationText(name)
-    const urlText = normalizeClassificationText(url)
-    const descriptionText = normalizeClassificationText(description)
-
-    const scoredRules = classificationRules
-      .map((rule) => ({
-        rule,
-        score: rule.keywords.reduce((score, keyword) => {
-          if (textContainsKeyword(domainText, keyword)) score += 5
-          if (textContainsKeyword(nameText, keyword)) score += 4
-          if (textContainsKeyword(urlText, keyword)) score += 2
-          if (textContainsKeyword(descriptionText, keyword)) score += 2
-          return score
-        }, 0),
-      }))
-      .filter((item) => item.score > 0)
-      .sort((a, b) => b.score - a.score)
-
-    if (scoredRules.length === 0) {
-      return {
-        category: 'Uncategorized',
-        tags: [] as string[],
-        method: 'fallback' as const,
-      }
-    }
-
-    const strongestRules = scoredRules
-      .filter((item) => item.score >= scoredRules[0].score * 0.6)
-      .slice(0, 2)
-
-    const generatedTags = Array.from(
-      new Set(strongestRules.flatMap((item) => item.rule.tags)),
-    ).slice(0, 6)
-
-    const categoryScores = categories
-      .filter((item) => item.name !== 'Uncategorized')
-      .map((item) => {
-        const parentName = item.parent ?? ''
-        const categoryText = normalizeClassificationText(
-          `${item.name} ${parentName}`,
-        )
-
-        let score = 0
-
-        strongestRules.forEach(({ rule, score: ruleScore }) => {
-          rule.categoryHints.forEach((hint) => {
-            const normalizedHint = normalizeClassificationText(hint)
-            if (
-              categoryText.includes(normalizedHint) ||
-              normalizedHint.includes(categoryText)
-            ) {
-              score += 8 + ruleScore
-            }
-          })
-
-          rule.tags.forEach((tag) => {
-            if (categoryText.includes(normalizeClassificationText(tag))) {
-              score += 4
-            }
-          })
-        })
-
-        websites.forEach((site) => {
-          const sharedTags = site.tags.filter((tag) =>
-            generatedTags.some(
-              (generatedTag) =>
-                generatedTag.toLowerCase() === tag.toLowerCase(),
-            ),
-          ).length
-
-          if (site.category === item.name) score += sharedTags * 3
-        })
-
-        return { name: item.name, score }
-      })
-      .sort((a, b) => b.score - a.score)
-
-    const bestCategory = categoryScores[0]
-
-    return {
-      category:
-        bestCategory && bestCategory.score > 0
-          ? bestCategory.name
-          : strongestRules[0].rule.defaultCategory,
-      tags: generatedTags,
-      method: 'content' as const,
-    }
-  }
-
-  const automaticOrganization = getAutomaticOrganization(url)
-
   const saveWebsite = async () => {
-    if (!name.trim()) {
-      alert('Please enter a website name.')
-      return
-    }
-
     if (!url.trim()) {
       alert('Please enter a website URL.')
-      return
-    }
-
-    if (!(editingId === null && autoSort) && !category.trim()) {
-      alert('Please enter a category.')
       return
     }
 
@@ -1459,20 +1387,31 @@ const handleImportBackup = async (
       return
     }
 
-    const manuallyEnteredTags = tags
-      .split(',')
-      .map((tag) => tag.trim())
-      .filter(Boolean)
+    // Without a name from the page, fall back to the domain ("photopea.com" -> "Photopea").
+    const hostname = getWebsiteHostname(url) ?? ''
+    const cleanName =
+      shownName.trim() || (isAutoAdding ? nameFromTitle('', hostname) : '')
 
-    const shouldAutoSort = editingId === null && autoSort
-    const cleanCategory = shouldAutoSort
-      ? automaticOrganization.category
-      : category.trim()
+    if (!cleanName) {
+      alert('Please enter a website name.')
+      return
+    }
+
+    const cleanCategory = shownCategory.trim()
+
+    if (!cleanCategory) {
+      alert('Please enter a category.')
+      return
+    }
+
+    const cleanDescription = shownDescription.trim()
     const parsedTags = Array.from(
-      new Set([
-        ...(shouldAutoSort ? automaticOrganization.tags : []),
-        ...manuallyEnteredTags,
-      ]),
+      new Set(
+        shownTags
+          .split(',')
+          .map((tag) => tag.trim())
+          .filter(Boolean),
+      ),
     )
     const categoryExists = categories.some(
       (item) => item.name.toLowerCase() === cleanCategory.toLowerCase(),
@@ -1492,9 +1431,9 @@ const handleImportBackup = async (
         site.id === editingId
           ? {
               ...site,
-              name: name.trim(),
+              name: cleanName,
               url: normalizedUrl,
-              description: description.trim(),
+              description: cleanDescription,
               category: cleanCategory,
               tags: parsedTags,
             }
@@ -1503,9 +1442,9 @@ const handleImportBackup = async (
     } else {
       const newWebsite: Website = {
         id: Date.now(),
-        name: name.trim(),
+        name: cleanName,
         url: normalizedUrl,
-        description: description.trim(),
+        description: cleanDescription,
         category: cleanCategory,
         tags: parsedTags,
         favorite: false,
@@ -2233,64 +2172,66 @@ return (
             </h2>
 
             <label>
-              Name
-              <input
-                value={name}
-                onChange={(event) =>
-                  setName(event.target.value)
-                }
-                placeholder="GitHub"
-                autoFocus
-              />
-            </label>
-
-            <label>
               URL
               <input
                 value={url}
                 onChange={(event) =>
-                  setUrl(event.target.value)
+                  handleUrlChange(event.target.value)
                 }
-                placeholder="github.com"
+                placeholder={isAutoAdding ? 'Paste a link, e.g. photopea.com' : 'github.com'}
+                autoFocus={editingId === null}
               />
             </label>
 
             {editingId === null && (
               <label className="auto-sort-field">
                 <span className="auto-sort-toggle">
-                  <span>Automatically sort this website</span>
+                  <span>Fill in and sort automatically</span>
 
                   <span className="toggle-switch">
                     <input
                       type="checkbox"
                       checked={autoSort}
-                      onChange={(event) => setAutoSort(event.target.checked)}
-                      aria-label="Automatically sort this website"
+                      onChange={(event) => handleAutoSortChange(event.target.checked)}
+                      aria-label="Fill in and sort automatically"
                     />
                     <span className="toggle-slider" aria-hidden="true" />
                   </span>
                 </span>
 
                 {autoSort && (
-                  <span className="field-hint auto-sort-result">
-                    {automaticOrganization.method === 'domain'
-                      ? `Learned from ${automaticOrganization.matchedSites} saved site(s): ${automaticOrganization.category}${automaticOrganization.tags.length > 0 ? ` · ${automaticOrganization.tags.join(', ')}` : ''}`
-                      : automaticOrganization.method === 'content'
-                        ? `Detected from the website details: ${automaticOrganization.category}${automaticOrganization.tags.length > 0 ? ` · ${automaticOrganization.tags.join(', ')}` : ''}`
-                        : 'No reliable match: this website will be saved in Uncategorized.'}
+                  <span
+                    className={`field-hint auto-sort-result${lookupState === 'loading' ? ' is-loading' : ''}`}
+                    aria-live="polite"
+                  >
+                    {autoSortMessage}
                   </span>
                 )}
               </label>
             )}
 
             <label>
+              Name
+              <input
+                value={shownName}
+                onChange={(event) => {
+                  setName(event.target.value)
+                  markEdited('name')
+                }}
+                placeholder={isAutoAdding ? 'Filled in from the page' : 'GitHub'}
+                autoFocus={editingId !== null}
+              />
+            </label>
+
+            <label>
               Description
               <textarea
-                value={description}
-                onChange={(event) =>
+                value={shownDescription}
+                onChange={(event) => {
                   setDescription(event.target.value)
-                }
-                placeholder="What is this website useful for?"
+                  markEdited('description')
+                }}
+                placeholder={isAutoAdding ? 'Filled in from the page' : 'What is this website useful for?'}
               />
             </label>
 
@@ -2298,15 +2239,11 @@ return (
   Category
 
   <select
-    value={
-      editingId === null && autoSort
-        ? automaticOrganization.category
-        : category
-    }
-    disabled={editingId === null && autoSort}
-    onChange={(event) =>
+    value={shownCategory}
+    onChange={(event) => {
       setCategory(event.target.value)
-    }
+      markEdited('category')
+    }}
   >
   {!categories.some((item) => item.name === 'Uncategorized') && (
     <option value="Uncategorized">Uncategorized</option>
@@ -2337,10 +2274,11 @@ return (
 
   <div className="tag-input-wrapper">
     <input
-      value={tags}
-      onChange={(event) =>
+      value={shownTags}
+      onChange={(event) => {
         setTags(event.target.value)
-      }
+        markEdited('tags')
+      }}
       placeholder="bmw, parts, reference"
       autoComplete="off"
     />
