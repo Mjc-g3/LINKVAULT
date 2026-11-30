@@ -819,6 +819,11 @@ button.tag-badge:hover {
   line-height: 1.45;
 }
 
+.modal-actions button:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
 .auto-sort-result.is-loading {
   animation: auto-sort-pulse 1.2s ease-in-out infinite;
 }

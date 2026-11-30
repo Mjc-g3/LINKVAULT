@@ -2314,10 +2314,14 @@ return (
               <button
                 className="primary"
                 onClick={saveWebsite}
+                // Saving mid-lookup would store the link without its details.
+                disabled={isAutoAdding && lookupState === 'loading'}
               >
                 {editingId !== null
                   ? 'Save Changes'
-                  : 'Add Website'}
+                  : isAutoAdding && lookupState === 'loading'
+                    ? 'Reading page…'
+                    : 'Add Website'}
               </button>
             </div>
           </div>

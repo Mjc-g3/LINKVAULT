@@ -236,7 +236,11 @@ const describeFromUrl = (url: URL, hostname: string): SiteInfo | null => {
 
 // "FREEMEDIAHECKYEAH" stays as is, but "SelfHosted" -> "self hosted".
 const splitCompound = (value: string) =>
-  value.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ')
+  value
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    // "CODWarzone" -> "COD Warzone"
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
 
 export const fetchSiteInfo = async (
   rawUrl: string,
@@ -300,7 +304,8 @@ const classificationRules: ClassificationRule[] = [
   { keywords: ['cad', 'blender', '3d model', '3d models', 'modeling', 'sketchfab'], categoryHints: ['3d', 'cad'], tags: ['3D', 'CAD'] },
   { keywords: ['bmw', 'audi', 'mercedes', 'volkswagen', 'toyota', 'car', 'cars', 'vehicle', 'automotive', 'oem', 'parts catalog'], categoryHints: ['automotive', 'cars'], tags: ['Automotive', 'Cars'] },
   { keywords: ['repair', 'ifixit', 'teardown', 'diy', 'fix', 'service manual'], categoryHints: ['repair', 'diy'], tags: ['Repair', 'Guides'] },
-  { keywords: ['steam', 'playstation', 'xbox', 'nintendo', 'game', 'games', 'gaming', 'multiplayer', 'gamer'], categoryHints: ['gaming', 'games'], tags: ['Games', 'Gaming'] },
+  { keywords: ['steam', 'playstation', 'xbox', 'nintendo', 'game', 'games', 'gaming', 'multiplayer', 'gamer', 'esports', 'fps', 'shooter', 'battle royale', 'loadout', 'loadouts', 'tier list', 'meta', 'fortnite', 'valorant', 'apex legends', 'battlefield', 'counter strike', 'league of legends'], categoryHints: ['gaming', 'games'], tags: ['Games', 'Gaming'] },
+  { keywords: ['call of duty', 'cod', 'warzone', 'modern warfare', 'black ops', 'mw2', 'mw3', 'mw4', 'bo6', 'bo7', 'dmz', 'verdansk', 'camo', 'camos'], categoryHints: ['call of duty'], tags: ['Call of Duty', 'Warzone'] },
   { keywords: ['mod', 'mods', 'modding', 'nexusmods'], categoryHints: ['game modding', 'modding'], tags: ['Modding', 'Mods'] },
   { keywords: ['emulator', 'emulators', 'emulation', 'rom', 'roms', 'retro', 'bios'], categoryHints: ['emulators', 'emulation'], tags: ['Emulator', 'Emulation'] },
   { keywords: ['game key', 'game keys', 'cd key', 'key shop', 'cheap games', 'gift card'], categoryHints: ['keys shops', 'keys'], tags: ['Games', 'Keys', 'Deals'] },
@@ -483,21 +488,6 @@ export const organizeWebsite = (
   }
 
   const info = input.info
-  const queryRaw = addTokens(new Map(), [
-    { text: input.name || info?.name || '', weight: 2 },
-    { text: input.description || info?.description || '', weight: 1 },
-    { text: info?.title ?? '', weight: 1 },
-    { text: (info?.keywords ?? []).join(' '), weight: 2 },
-    { text: info?.text ?? '', weight: 0.15 },
-    ...urlParts(input.url),
-  ])
-
-  // Words the user never used are still informative, but less proven.
-  const { vector: query, norm: queryNorm } = weighVector(
-    queryRaw,
-    index.idf,
-    Math.log(index.sites.length + 1) * 0.5,
-  )
 
   const fullText = normalizePhrase(
     [
@@ -516,6 +506,42 @@ export const organizeWebsite = (
   )
 
   const squashedHeadline = headlineText.replace(/ /g, '')
+
+  const matchedRules = classificationRules
+    .map((rule) => ({
+      rule,
+      score: rule.keywords.reduce(
+        (score, keyword) =>
+          score + (containsPhrase(headlineText, keyword) ? 1 : containsPhrase(fullText, keyword) ? 0.3 : 0),
+        0,
+      ),
+    }))
+    .filter((item) => item.score > 0)
+    .sort((a, b) => b.score - a.score)
+
+  // What the rules recognise is added to the search, so "Warzone" also finds
+  // saved sites described as "Call of Duty".
+  const recognised = matchedRules
+    .slice(0, 3)
+    .flatMap(({ rule, score }) => (score >= 1 ? [rule.categoryHints[0], ...rule.tags] : []))
+    .join(' ')
+
+  const queryRaw = addTokens(new Map(), [
+    { text: input.name || info?.name || '', weight: 2 },
+    { text: input.description || info?.description || '', weight: 1 },
+    { text: info?.title ?? '', weight: 1 },
+    { text: (info?.keywords ?? []).join(' '), weight: 2 },
+    { text: info?.text ?? '', weight: 0.15 },
+    { text: recognised, weight: 1 },
+    ...urlParts(input.url),
+  ])
+
+  // Words the user never used are still informative, but less proven.
+  const { vector: query, norm: queryNorm } = weighVector(
+    queryRaw,
+    index.idf,
+    Math.log(index.sites.length + 1) * 0.5,
+  )
 
   /* Nearest saved sites ------------------------------------------- */
   const neighbours = queryNorm === 0
@@ -551,18 +577,6 @@ export const organizeWebsite = (
     addScore(name, similarity * [1, 0.5, 0.25, 0.12][Math.min(seen, 3)])
   })
 
-  const matchedRules = classificationRules
-    .map((rule) => ({
-      rule,
-      score: rule.keywords.reduce(
-        (score, keyword) =>
-          score + (containsPhrase(headlineText, keyword) ? 1 : containsPhrase(fullText, keyword) ? 0.3 : 0),
-        0,
-      ),
-    }))
-    .filter((item) => item.score > 0)
-    .sort((a, b) => b.score - a.score)
-
   usable.forEach((category) => {
     const categoryName = normalizePhrase(category.name)
     if (!categoryName) return
@@ -581,11 +595,12 @@ export const organizeWebsite = (
     }
 
     matchedRules.slice(0, 3).forEach(({ rule, score }) => {
-      const hinted = rule.categoryHints.some((hint) => {
-        const normalizedHint = normalizePhrase(hint)
-        return categoryName === normalizedHint || ` ${categoryName} `.includes(` ${normalizedHint} `)
-      })
-      if (hinted) addScore(category.name, 0.06 * Math.min(score, 3))
+      const hints = rule.categoryHints.map(normalizePhrase)
+      const exact = hints.includes(categoryName)
+      const hinted = exact || hints.some((hint) => ` ${categoryName} `.includes(` ${hint} `))
+      // A rule naming a subcategory exactly ("Call of Duty") is the most specific match.
+      const weight = exact && category.parent ? 0.15 : 0.06
+      if (hinted) addScore(category.name, weight * Math.min(score, 3))
     })
   })
 
